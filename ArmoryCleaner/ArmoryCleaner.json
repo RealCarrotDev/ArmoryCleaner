@@ -1,0 +1,8 @@
+{
+  "Author": "Carrot",
+  "Name": "Armory Cleaner",
+  "Punchline": "Clear out outdated gear from your Armory Chest and inventory.",
+  "Description": "Scans your Armory Chest and inventory for gear below an item level you choose, with job and slot filters, a protected-items list, and gearset protection. Shows a preview, then discards only what you approve.\n\nCommands: /armorycleaner or /acleaner",
+  "ApplicableVersion": "any",
+  "Tags": [ "inventory", "armory", "gear", "discard", "utility" ]
+}
