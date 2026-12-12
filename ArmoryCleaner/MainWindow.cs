@@ -5,6 +5,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
+using Lumina.Excel.Sheets;
 
 namespace ArmoryCleaner;
 
@@ -13,7 +14,7 @@ public sealed class MainWindow : Window
     private static readonly Vector4 Grey = new(0.7f, 0.7f, 0.7f, 1f);
     private static readonly Vector4 Red = new(1f, 0.45f, 0.45f, 1f);
 
-    private bool browseView;
+    private View view = View.Cleanup;
     private CleanTarget target = CleanTarget.Armory;
     private ScanResult? scan;
     private string message = string.Empty;
@@ -35,9 +36,19 @@ public sealed class MainWindow : Window
     {
         DropItemsThatAreGone();
 
-        if (ImGui.Button("Clean-up view")) browseView = false;
+        if (ImGui.Button("Clean-up view")) view = View.Cleanup;
         ImGui.SameLine();
-        if (ImGui.Button("Browse view")) browseView = true;
+        if (ImGui.Button("Browse view")) view = View.Browse;
+        ImGui.SameLine();
+        if (ImGui.Button($"Protected gear ({ProtectedEntries().Count})")) view = View.Protected;
+
+        if (view == View.Protected)
+        {
+            ImGui.Separator();
+            DrawProtectedView();
+            return;
+        }
+
         ImGui.SameLine(0, 30);
         if (ImGui.RadioButton("Armory chest", target == CleanTarget.Armory)) SwitchTarget(CleanTarget.Armory);
         ImGui.SameLine();
@@ -47,8 +58,93 @@ public sealed class MainWindow : Window
         DrawJobFilter();
         ImGui.Separator();
 
-        if (browseView) DrawBrowseView();
+        if (view == View.Browse) DrawBrowseView();
         else DrawCleanupView();
+    }
+
+    private enum View
+    {
+        Cleanup,
+        Browse,
+        Protected,
+    }
+
+    private sealed record ProtectedEntry(uint ItemId, string Scope, List<uint> List);
+
+    // Everything protected, from the shared list and from the old per-location lists.
+    private static List<ProtectedEntry> ProtectedEntries()
+    {
+        var config = Plugin.Config;
+        return config.ProtectedItemIds.Select(id => new ProtectedEntry(id, "Everywhere", config.ProtectedItemIds))
+            .Concat(config.Armory.ProtectedItemIds.Select(id => new ProtectedEntry(id, "Armory only", config.Armory.ProtectedItemIds)))
+            .Concat(config.Inventory.ProtectedItemIds.Select(id => new ProtectedEntry(id, "Inventory only", config.Inventory.ProtectedItemIds)))
+            .ToList();
+    }
+
+    private void DrawProtectedView()
+    {
+        var entries = ProtectedEntries()
+            .Select(e => (Entry: e, Row: Plugin.DataManager.GetExcelSheet<Item>().GetRowOrDefault(e.ItemId)))
+            .OrderBy(e => GameData.ItemName(e.Entry.ItemId), StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        ImGui.TextWrapped("Protected items are never listed for discarding. Unprotect one to let scans list it again.");
+        if (entries.Count == 0)
+        {
+            ImGui.TextColored(Grey, "Nothing is protected. Use the Protect button on a scanned item to add one.");
+            return;
+        }
+
+        using var table = ImRaii.Table("##protected", 7,
+            ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.Resizable);
+        if (!table)
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3f);
+        ImGui.TableSetupColumn("Lvl", ImGuiTableColumnFlags.WidthFixed, 32);
+        ImGui.TableSetupColumn("iLvl", ImGuiTableColumnFlags.WidthFixed, 36);
+        ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 64);
+        ImGui.TableSetupColumn("Jobs", ImGuiTableColumnFlags.WidthStretch, 3f);
+        ImGui.TableSetupColumn("Protected", ImGuiTableColumnFlags.WidthFixed, 90);
+        ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 80);
+        ImGui.TableHeadersRow();
+
+        ProtectedEntry? unprotect = null;
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var (entry, row) = entries[i];
+            using var rowId = ImRaii.PushId(i);
+            ImGui.TableNextRow();
+
+            ImGui.TableNextColumn();
+            ImGui.Text(GameData.ItemName(entry.ItemId));
+            if (ImGui.IsItemHovered()) ImGui.SetTooltip($"Item ID {entry.ItemId}");
+            ImGui.TableNextColumn();
+            ImGui.Text(row is { } r1 ? r1.LevelEquip.ToString() : "-");
+            ImGui.TableNextColumn();
+            ImGui.Text(row is { } r2 ? r2.LevelItem.RowId.ToString() : "-");
+            ImGui.TableNextColumn();
+            var slot = row?.EquipSlotCategory.ValueNullable is { } slotCategory ? GameData.GetSlot(slotCategory) : null;
+            ImGui.Text(slot is { } s ? SlotName(s) : "-");
+            ImGui.TableNextColumn();
+            var jobs = row?.ClassJobCategory.ValueNullable is { } category ? GameData.JobsFor(category) : string.Empty;
+            ImGui.Text(jobs);
+            if (ImGui.IsItemHovered() && jobs.Length > 0) ImGui.SetTooltip(jobs);
+            ImGui.TableNextColumn();
+            ImGui.Text(entry.Scope);
+            ImGui.TableNextColumn();
+            if (ImGui.SmallButton("Unprotect"))
+                unprotect = entry;
+        }
+
+        if (unprotect != null)
+        {
+            unprotect.List.Remove(unprotect.ItemId);
+            Plugin.Config.Normalize();
+            Plugin.SaveConfig();
+            scan = null;
+        }
     }
 
     private void SwitchTarget(CleanTarget newTarget)
