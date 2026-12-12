@@ -22,6 +22,8 @@ public sealed class Candidate
     public required string Name { get; init; }
     public required uint ItemLevel { get; init; }
     public required GearSlot EquipSlot { get; init; }
+    public required uint EquipLevel { get; init; }
+    public required string Jobs { get; init; }
 
     /// <summary>Whether the user left this row ticked in the preview.</summary>
     public bool Selected { get; set; } = true;
@@ -113,6 +115,8 @@ internal static unsafe class GearScanner
                     Name = row.Name.ExtractText(),
                     ItemLevel = itemLevel,
                     EquipSlot = equipSlot,
+                    EquipLevel = row.LevelEquip,
+                    Jobs = row.ClassJobCategory.ValueNullable?.Name.ExtractText() ?? string.Empty,
                 });
             }
         }

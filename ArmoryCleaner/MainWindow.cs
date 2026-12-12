@@ -115,7 +115,7 @@ public sealed class MainWindow : Window
         if (ImGui.SmallButton("None")) list.ForEach(c => c.Selected = false);
 
         var tableHeight = ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("##results", 5,
+        using (var table = ImRaii.Table("##results", 8,
                    ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.Resizable,
                    new Vector2(0, Math.Max(120, tableHeight))))
         {
@@ -124,12 +124,16 @@ public sealed class MainWindow : Window
                 ImGui.TableSetupScrollFreeze(0, 1);
                 ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 24);
                 ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
+                ImGui.TableSetupColumn("Lvl", ImGuiTableColumnFlags.WidthFixed, 32);
                 ImGui.TableSetupColumn("iLvl", ImGuiTableColumnFlags.WidthFixed, 40);
                 ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 70);
-                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 70);
+                ImGui.TableSetupColumn("Job", ImGuiTableColumnFlags.WidthFixed, 110);
+                ImGui.TableSetupColumn("Protect", ImGuiTableColumnFlags.WidthFixed, 60);
+                ImGui.TableSetupColumn("Discard", ImGuiTableColumnFlags.WidthFixed, 60);
                 ImGui.TableHeadersRow();
 
                 Candidate? toProtect = null;
+                Candidate? toDiscard = null;
                 for (var i = 0; i < list.Count; i++)
                 {
                     var c = list[i];
@@ -145,16 +149,39 @@ public sealed class MainWindow : Window
                     ImGui.Text(c.HighQuality ? $"{c.Name} (HQ)" : c.Name);
 
                     ImGui.TableNextColumn();
+                    ImGui.Text(c.EquipLevel.ToString());
+
+                    ImGui.TableNextColumn();
                     ImGui.Text(c.ItemLevel.ToString());
 
                     ImGui.TableNextColumn();
                     ImGui.Text(c.EquipSlot.ToString());
 
                     ImGui.TableNextColumn();
+                    ImGui.Text(c.Jobs);
+                    if (ImGui.IsItemHovered() && c.Jobs.Length > 0)
+                        ImGui.SetTooltip(c.Jobs);
+
+                    ImGui.TableNextColumn();
                     if (ImGui.SmallButton("Protect"))
                         toProtect = c;
                     if (ImGui.IsItemHovered())
                         ImGui.SetTooltip("Never discard this item and remove it from the list.");
+
+                    ImGui.TableNextColumn();
+                    using (ImRaii.Disabled(Plugin.Discarder.IsRunning))
+                    {
+                        if (ImGui.SmallButton("Discard"))
+                            toDiscard = c;
+                    }
+                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                        ImGui.SetTooltip("Discard just this item. Can't be undone.");
+                }
+
+                if (toDiscard != null)
+                {
+                    Plugin.Discarder.Start([toDiscard]);
+                    list.Remove(toDiscard);
                 }
 
                 if (toProtect != null)
