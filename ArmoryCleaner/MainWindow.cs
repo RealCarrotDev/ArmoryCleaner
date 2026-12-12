@@ -120,13 +120,13 @@ public sealed class MainWindow : Window
             ImGui.TableNextColumn();
             ImGui.Text(GameData.ItemName(entry.ItemId));
             if (ImGui.IsItemHovered()) ImGui.SetTooltip($"Item ID {entry.ItemId}");
+            var gear = row is { } r ? GameData.Describe(r) : null;
             ImGui.TableNextColumn();
-            ImGui.Text(row is { } r1 ? r1.LevelEquip.ToString() : "-");
+            ImGui.Text(gear is null ? "-" : gear.LevelKnown ? gear.EquipLevel.ToString() : "?");
             ImGui.TableNextColumn();
-            ImGui.Text(row is { } r2 ? r2.LevelItem.RowId.ToString() : "-");
+            ImGui.Text(gear is null ? "-" : gear.LevelKnown ? gear.ItemLevel.ToString() : "?");
             ImGui.TableNextColumn();
-            var slot = row?.EquipSlotCategory.ValueNullable is { } slotCategory ? GameData.GetSlot(slotCategory) : null;
-            ImGui.Text(slot is { } s ? SlotName(s) : "-");
+            ImGui.Text(gear is { } g ? SlotName(g.Slot) : "-");
             ImGui.TableNextColumn();
             var jobs = row?.ClassJobCategory.ValueNullable is { } category ? GameData.JobsFor(category) : string.Empty;
             ImGui.Text(jobs);
@@ -230,6 +230,7 @@ public sealed class MainWindow : Window
     {
         GearSlot.MainHand => "Main hand",
         GearSlot.OffHand => "Off hand",
+        GearSlot.WeaponBox => "Weapon box",
         _ => slot.ToString(),
     };
 
@@ -431,11 +432,11 @@ public sealed class MainWindow : Window
             ImGui.TableNextColumn();
             ImGui.Text(c.HighQuality ? $"{c.Name} (HQ)" : c.Name);
             ImGui.TableNextColumn();
-            ImGui.Text(c.EquipLevel.ToString());
+            ImGui.Text(c.LevelKnown ? c.EquipLevel.ToString() : "?");
             ImGui.TableNextColumn();
-            ImGui.Text(c.ItemLevel.ToString());
+            ImGui.Text(c.LevelKnown ? c.ItemLevel.ToString() : "?");
             ImGui.TableNextColumn();
-            ImGui.Text(c.EquipSlot.ToString());
+            ImGui.Text(SlotName(c.EquipSlot));
             ImGui.TableNextColumn();
             ImGui.Text(c.Jobs);
             if (ImGui.IsItemHovered() && c.Jobs.Length > 0) ImGui.SetTooltip(c.Jobs);

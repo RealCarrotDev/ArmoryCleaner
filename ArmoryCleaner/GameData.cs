@@ -2,11 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using Lumina.Excel.Sheets;
 
 namespace ArmoryCleaner;
 
 public sealed record JobInfo(uint Id, string Abbreviation, string Name);
+
+public sealed record GearInfo(GearSlot Slot, uint ItemLevel, uint EquipLevel, bool LevelKnown);
 
 /// <summary>Lookups against the game's data sheets.</summary>
 internal static class GameData
@@ -117,6 +120,67 @@ internal static class GameData
         if (c.FingerL != 0 || c.FingerR != 0) return GearSlot.Rings;
         return null;
     }
+
+    private const uint MiscellanyUiCategory = 61;
+    private const uint OutfitUiCategory = 112;
+    private static readonly Regex NameItemLevel = new(@"\(IL (\d+)\)", RegexOptions.Compiled);
+    private static readonly Regex NameEquipLevel = new(@"\(Lv\. (\d+)\)", RegexOptions.Compiled);
+    private static Dictionary<uint, uint>? equipLevelByItemLevel;
+    private static Dictionary<uint, uint>? itemLevelByEquipLevel;
+
+    /// <summary>
+    /// What kind of gear an item is, and its levels. Covers equippable gear, weapon boxes and gear outfits;
+    /// null for anything else. Weapon boxes are item level 1 in the game data, so their level comes from
+    /// the "(IL 418)" or "(Lv. 28)" in their name, and is unknown when the name has neither.
+    /// </summary>
+    public static GearInfo? Describe(Item row)
+    {
+        if (row.EquipSlotCategory.RowId != 0)
+            return row.EquipSlotCategory.ValueNullable is { } esc && GetSlot(esc) is { } slot
+                ? new GearInfo(slot, row.LevelItem.RowId, row.LevelEquip, true)
+                : null;
+
+        if (row.ClassJobCategory.RowId == 0)
+            return null;
+
+        if (row.ItemUICategory.RowId == MiscellanyUiCategory)
+        {
+            var name = row.Name.ExtractText();
+            if (NameItemLevel.Match(name) is { Success: true } il && uint.TryParse(il.Groups[1].Value, out var itemLevel))
+                return new GearInfo(GearSlot.WeaponBox, itemLevel, Lookup(EquipLevelByItemLevel, itemLevel), true);
+            if (NameEquipLevel.Match(name) is { Success: true } lv && uint.TryParse(lv.Groups[1].Value, out var equipLevel))
+                return new GearInfo(GearSlot.WeaponBox, Lookup(ItemLevelByEquipLevel, equipLevel), equipLevel, true);
+            return new GearInfo(GearSlot.WeaponBox, 0, 0, false);
+        }
+
+        if (row.ItemUICategory.RowId == OutfitUiCategory
+            && Plugin.DataManager.GetExcelSheet<MirageStoreSetItem>().GetRowOrDefault(row.RowId) is { } set)
+        {
+            var pieces = new[] { set.MainHand, set.OffHand, set.Head, set.Body, set.Hands, set.Legs, set.Feet, set.Earrings, set.Necklace, set.Bracelets, set.Ring }
+                .Where(r => r.RowId != 0 && r.IsValid)
+                .Select(r => r.Value)
+                .ToList();
+            var equipLevel = pieces.Count == 0 ? 0u : pieces.Max(p => (uint)p.LevelEquip);
+            if (equipLevel <= 1)
+                return null; // glamour-only outfits are not gear
+            return new GearInfo(GearSlot.Outfit, pieces.Max(p => p.LevelItem.RowId), equipLevel, true);
+        }
+
+        return null;
+    }
+
+    private static uint Lookup(Dictionary<uint, uint> map, uint key)
+        => map.TryGetValue(key, out var value) ? value : map.Where(kv => kv.Key <= key).OrderByDescending(kv => kv.Key).Select(kv => kv.Value).FirstOrDefault();
+
+    // The equip level most gear at each item level has, and the other way round.
+    private static Dictionary<uint, uint> EquipLevelByItemLevel => equipLevelByItemLevel ??= MostCommon(r => r.LevelItem.RowId, r => r.LevelEquip);
+    private static Dictionary<uint, uint> ItemLevelByEquipLevel => itemLevelByEquipLevel ??= MostCommon(r => r.LevelEquip, r => r.LevelItem.RowId);
+
+    private static Dictionary<uint, uint> MostCommon(Func<Item, uint> key, Func<Item, uint> value)
+        => Plugin.DataManager.GetExcelSheet<Item>()
+            .Where(r => r.EquipSlotCategory.RowId != 0 && r.ClassJobCategory.RowId != 0 && r.LevelItem.RowId > 1)
+            .GroupBy(key)
+            .ToDictionary(g => g.Key, g => g.GroupBy(value).OrderByDescending(v => v.Count()).First().Key);
 
     public static string ItemName(uint itemId)
     {

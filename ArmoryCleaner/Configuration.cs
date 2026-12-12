@@ -194,4 +194,10 @@ public enum GearSlot
     Neck,
     Wrists,
     Rings,
+
+    /// <summary>A box that opens into a weapon set, e.g. "Paladin's Forgiven Arms (IL 418)".</summary>
+    WeaponBox,
+
+    /// <summary>A gear outfit (a whole set as one item), e.g. "The Forgiven's Attire of Fending".</summary>
+    Outfit,
 }

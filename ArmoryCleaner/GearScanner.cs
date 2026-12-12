@@ -22,6 +22,9 @@ public sealed class Candidate
     public required string Name { get; init; }
     public required uint ItemLevel { get; init; }
     public required uint EquipLevel { get; init; }
+
+    /// <summary>False for weapon boxes whose name gives no level.</summary>
+    public required bool LevelKnown { get; init; }
     public required GearSlot EquipSlot { get; init; }
     public required string Jobs { get; init; }
     public required bool InGearset { get; init; }
@@ -50,6 +53,7 @@ internal static unsafe class GearScanner
     public const string KeptExcludedJob = "Excluded job";
 
     public const string KeptEquipLevel = "Equip level";
+    public const string KeptLevelUnknown = "Level unknown";
 
     // True when the level is on the kept side of the threshold.
     private static bool KeptByLevel(uint level, LevelMode mode, int threshold) => mode switch
@@ -104,8 +108,9 @@ internal static unsafe class GearScanner
                 var itemId = item->ItemId;
                 if (!sheet.TryGetRow(itemId, out var row))
                     continue;
-                if (row.EquipSlotCategory.ValueNullable is not { } slotCategory || GameData.GetSlot(slotCategory) is not { } equipSlot)
+                if (GameData.Describe(row) is not { } gear)
                     continue; // soul crystals and anything that is not gear
+                var equipSlot = gear.Slot;
 
                 var category = row.ClassJobCategory.ValueNullable;
                 var candidate = new Candidate
@@ -115,8 +120,9 @@ internal static unsafe class GearScanner
                     ItemId = itemId,
                     HighQuality = item->Flags.HasFlag(InventoryItem.ItemFlags.HighQuality),
                     Name = row.Name.ExtractText(),
-                    ItemLevel = row.LevelItem.RowId,
-                    EquipLevel = row.LevelEquip,
+                    ItemLevel = gear.ItemLevel,
+                    EquipLevel = gear.EquipLevel,
+                    LevelKnown = gear.LevelKnown,
                     EquipSlot = equipSlot,
                     Jobs = category is { } c ? GameData.JobsFor(c) : string.Empty,
                     InGearset = gearsetIds.Contains(itemId),
@@ -133,6 +139,8 @@ internal static unsafe class GearScanner
                     candidate.KeptBecause = KeptProtected;
                 else if (category is { } usable && excludedJobs.Any(j => GameData.CanUse(usable, j)))
                     candidate.KeptBecause = KeptExcludedJob;
+                else if (!candidate.LevelKnown && (settings.EquipLevelMode != LevelMode.Any || settings.LevelMode != LevelMode.Any))
+                    candidate.KeptBecause = KeptLevelUnknown;
                 else if (KeptByLevel(candidate.EquipLevel, settings.EquipLevelMode, settings.EquipLevel))
                     candidate.KeptBecause = KeptEquipLevel;
                 else if (KeptByLevel(candidate.ItemLevel, settings.LevelMode, settings.KeepItemLevelAtOrAbove))
