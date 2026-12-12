@@ -2,26 +2,23 @@
 
 A Dalamud plugin for FINAL FANTASY XIV that clears out old gear from your Armory Chest and inventory.
 
-You choose an item level to keep. Armory Cleaner lists everything below it, and nothing is discarded until you review the list and confirm.
+You choose an item level to keep. Armory Cleaner lists the gear below it that isn't in any of your gearsets. Nothing is discarded automatically: each discard opens the game's own confirmation, and you press Yes yourself.
 
 ## Features
 
-- Separate rules for the **Armory Chest** and the **inventory**, each with its own item-level limit.
-- **Job filters:** only consider gear for certain jobs, or never touch gear that certain jobs can wear.
-- **Slot filters:** for example, only clean rings and earrings.
-- **Protected items:** item IDs that are never discarded. Add them from the scan results with one click.
-- **Built-in safety checks:**
-  - Skips anything used in a saved gearset.
-  - Skips relic (purple) gear and soul crystals.
-  - Re-checks each slot before discarding.
-  - Only clicks a confirmation prompt that names the item.
-  - Stops automatically in combat, duties, cutscenes and zone changes.
-- The **Discard** button only works while you hold **Ctrl+Shift**.
+- **Clean-up view:** gear in the **Armory Chest** or the **inventory** that is in no gearset and below your item level. Each location has its own limit.
+- **Browse view:** every piece of gear in that location, and why each is kept.
+- **Job filter:** checkboxes grouped by role, base classes included.
+- **Columns:** item, level, item level, slot, jobs, location, Protect and Discard.
+- **Protected items:** one click keeps an item off the discard list for good.
+- **Safety:**
+  - Gearset items, relic (purple) gear and soul crystals are always kept.
+  - Each slot is re-checked before the game is asked to discard.
+  - Discarding is refused in combat, duties, cutscenes and zone changes.
 
 ## Usage
 
-Type `/armorycleaner` or `/acleaner` in game, pick a tab, set your filters, click **Scan**, untick anything you want to keep, then hold Ctrl+Shift and click **Discard**.
-
+Type `/armorycleaner` or `/acleaner` in game. Set your item level, click **Scan armory**, then use **Discard next item** or a row's **Discard** button. Confirm in the game's prompt.
 ## Building
 
 Requirements: the .NET 10 SDK and XIVLauncher with Dalamud installed (the build uses Dalamud's dev files in `%APPDATA%\XIVLauncher\addon\Hooks\dev`).

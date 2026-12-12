@@ -10,362 +10,236 @@ namespace ArmoryCleaner;
 
 public sealed class MainWindow : Window
 {
-    private static readonly Vector4 Red = new(1f, 0.45f, 0.45f, 1f);
     private static readonly Vector4 Grey = new(0.7f, 0.7f, 0.7f, 1f);
-    private static readonly Vector4 Green = new(0.5f, 0.9f, 0.5f, 1f);
+    private static readonly Vector4 Red = new(1f, 0.45f, 0.45f, 1f);
 
-    private readonly Dictionary<CleanTarget, List<Candidate>?> results = new()
-    {
-        [CleanTarget.Armory] = null,
-        [CleanTarget.Inventory] = null,
-    };
-
-    private int newProtectedId;
+    private bool browseView;
+    private CleanTarget target = CleanTarget.Armory;
+    private ScanResult? scan;
+    private string message = string.Empty;
 
     public MainWindow() : base("Armory Cleaner##ArmoryCleanerMain")
     {
         SizeConstraints = new WindowSizeConstraints
         {
-            MinimumSize = new Vector2(560, 420),
+            MinimumSize = new Vector2(640, 480),
             MaximumSize = new Vector2(float.MaxValue, float.MaxValue),
         };
     }
 
+    private CleanerSettings Settings => target == CleanTarget.Armory ? Plugin.Config.Armory : Plugin.Config.Inventory;
+
+    private string Where => target == CleanTarget.Armory ? "armory" : "inventory";
+
     public override void Draw()
     {
-        DrawDiscardStatus();
+        DropItemsThatAreGone();
 
-        using var tabs = ImRaii.TabBar("##tabs");
-        if (!tabs)
-            return;
+        if (ImGui.Button("Clean-up view")) browseView = false;
+        ImGui.SameLine();
+        if (ImGui.Button("Browse view")) browseView = true;
+        ImGui.SameLine(0, 30);
+        if (ImGui.RadioButton("Armory chest", target == CleanTarget.Armory)) SwitchTarget(CleanTarget.Armory);
+        ImGui.SameLine();
+        if (ImGui.RadioButton("Inventory", target == CleanTarget.Inventory)) SwitchTarget(CleanTarget.Inventory);
+        ImGui.Separator();
 
-        DrawCleanerTab("Armory Chest", CleanTarget.Armory);
-        DrawCleanerTab("Inventory", CleanTarget.Inventory);
-        DrawProtectedTab();
-        DrawSettingsTab();
+        DrawJobFilter();
+        ImGui.Separator();
+
+        if (browseView) DrawBrowseView();
+        else DrawCleanupView();
     }
 
-    private void DrawDiscardStatus()
+    private void SwitchTarget(CleanTarget newTarget)
     {
-        var discarder = Plugin.Discarder;
-        if (discarder.IsRunning)
-        {
-            ImGui.TextColored(Green, $"Discarding {discarder.Discarded + discarder.Skipped + 1}/{discarder.Total}: {discarder.Status}");
-            ImGui.SameLine();
-            if (ImGui.Button("Stop"))
-                discarder.Stop();
-            ImGui.Separator();
-        }
-        else if (!string.IsNullOrEmpty(discarder.Status))
-        {
-            ImGui.TextColored(Grey, discarder.Status);
-            ImGui.Separator();
-        }
+        if (target == newTarget) return;
+        target = newTarget;
+        scan = null;
+        message = string.Empty;
     }
 
-    private void DrawCleanerTab(string label, CleanTarget target)
+    // Rows whose slot no longer holds the item (discarded, moved) leave the list.
+    private void DropItemsThatAreGone()
+        => scan?.Items.RemoveAll(c => GearScanner.ItemIdAt(c.Container, c.Slot) != c.ItemId);
+
+    private void DrawJobFilter()
     {
-        using var tab = ImRaii.TabItem(label);
-        if (!tab)
-            return;
-
-        var config = Plugin.Config;
-        var settings = target == CleanTarget.Armory ? config.Armory : config.Inventory;
-        using var id = ImRaii.PushId(target.ToString());
-
-        // ---- Filters
-        var level = settings.KeepItemLevelAtOrAbove;
-        ImGui.SetNextItemWidth(120);
-        if (ImGui.InputInt("Keep gear at or above item level", ref level, 10, 50))
+        var selected = Settings.SelectedJobs;
+        ImGui.Text("Only show gear for these jobs (none ticked = all jobs):");
+        foreach (var (label, abbreviations) in GameData.JobGroups)
         {
-            settings.KeepItemLevelAtOrAbove = Math.Max(0, level);
-            Plugin.SaveConfig();
-        }
-
-        DrawJobPicker("Only these jobs", "Leave empty to include gear for every job.", settings.SelectedJobs);
-        ImGui.SameLine();
-        DrawJobPicker("Never touch these jobs", "Gear any of these jobs can wear is always kept.", settings.ExcludedJobs);
-        ImGui.SameLine();
-        DrawSlotPicker(settings.SelectedSlots);
-
-        ImGui.Spacing();
-        using (ImRaii.Disabled(Plugin.Discarder.IsRunning || !Plugin.ClientState.IsLoggedIn))
-        {
-            if (ImGui.Button("Scan"))
-                results[target] = GearScanner.Scan(target, config);
-        }
-
-        var list = results[target];
-        if (list == null)
-        {
-            ImGui.SameLine();
-            ImGui.TextColored(Grey, "Click Scan to see what would be discarded. Nothing is removed until you confirm.");
-            return;
-        }
-
-        ImGui.SameLine();
-        ImGui.Text($"{list.Count} item(s) below i{settings.KeepItemLevelAtOrAbove}.");
-        if (list.Count == 0)
-            return;
-
-        // ---- Results table
-        ImGui.SameLine();
-        if (ImGui.SmallButton("All")) list.ForEach(c => c.Selected = true);
-        ImGui.SameLine();
-        if (ImGui.SmallButton("None")) list.ForEach(c => c.Selected = false);
-
-        var tableHeight = ImGui.GetContentRegionAvail().Y - ImGui.GetFrameHeightWithSpacing() * 2;
-        using (var table = ImRaii.Table("##results", 8,
-                   ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.Resizable,
-                   new Vector2(0, Math.Max(120, tableHeight))))
-        {
-            if (table)
+            ImGui.Text(label);
+            var x = 110f;
+            foreach (var abbreviation in abbreviations)
             {
-                ImGui.TableSetupScrollFreeze(0, 1);
-                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 24);
-                ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("Lvl", ImGuiTableColumnFlags.WidthFixed, 32);
-                ImGui.TableSetupColumn("iLvl", ImGuiTableColumnFlags.WidthFixed, 40);
-                ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 70);
-                ImGui.TableSetupColumn("Job", ImGuiTableColumnFlags.WidthFixed, 110);
-                ImGui.TableSetupColumn("Protect", ImGuiTableColumnFlags.WidthFixed, 60);
-                ImGui.TableSetupColumn("Discard", ImGuiTableColumnFlags.WidthFixed, 60);
-                ImGui.TableHeadersRow();
-
-                Candidate? toProtect = null;
-                Candidate? toDiscard = null;
-                for (var i = 0; i < list.Count; i++)
+                if (GameData.JobByAbbreviation(abbreviation) is not { } job) continue;
+                ImGui.SameLine(x);
+                var on = selected.Contains(job.Id);
+                if (ImGui.Checkbox($"{job.Abbreviation}##job{job.Id}", ref on))
                 {
-                    var c = list[i];
-                    using var rowId = ImRaii.PushId(i);
-                    ImGui.TableNextRow();
-
-                    ImGui.TableNextColumn();
-                    var selected = c.Selected;
-                    if (ImGui.Checkbox("##sel", ref selected))
-                        c.Selected = selected;
-
-                    ImGui.TableNextColumn();
-                    ImGui.Text(c.HighQuality ? $"{c.Name} (HQ)" : c.Name);
-
-                    ImGui.TableNextColumn();
-                    ImGui.Text(c.EquipLevel.ToString());
-
-                    ImGui.TableNextColumn();
-                    ImGui.Text(c.ItemLevel.ToString());
-
-                    ImGui.TableNextColumn();
-                    ImGui.Text(c.EquipSlot.ToString());
-
-                    ImGui.TableNextColumn();
-                    ImGui.Text(c.Jobs);
-                    if (ImGui.IsItemHovered() && c.Jobs.Length > 0)
-                        ImGui.SetTooltip(c.Jobs);
-
-                    ImGui.TableNextColumn();
-                    if (ImGui.SmallButton("Protect"))
-                        toProtect = c;
-                    if (ImGui.IsItemHovered())
-                        ImGui.SetTooltip("Never discard this item and remove it from the list.");
-
-                    ImGui.TableNextColumn();
-                    using (ImRaii.Disabled(Plugin.Discarder.IsRunning))
-                    {
-                        if (ImGui.SmallButton("Discard"))
-                            toDiscard = c;
-                    }
-                    if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                        ImGui.SetTooltip("Discard just this item. Can't be undone.");
-                }
-
-                if (toDiscard != null)
-                {
-                    Plugin.Discarder.Start([toDiscard]);
-                    list.Remove(toDiscard);
-                }
-
-                if (toProtect != null)
-                {
-                    config.ProtectedItemIds.Add(toProtect.ItemId);
-                    config.Normalize();
+                    if (on) selected.Add(job.Id); else selected.Remove(job.Id);
                     Plugin.SaveConfig();
-                    list.RemoveAll(c => c.ItemId == toProtect.ItemId);
                 }
+                if (ImGui.IsItemHovered()) ImGui.SetTooltip(job.Name);
+                x += 64f;
             }
         }
 
-        // ---- Discard
-        var chosen = list.Where(c => c.Selected).ToList();
-        var io = ImGui.GetIO();
-        var armed = io.KeyCtrl && io.KeyShift;
-        using (ImRaii.Disabled(chosen.Count == 0 || !armed || Plugin.Discarder.IsRunning))
+        if (ImGui.Button("Clear job filter"))
         {
-            if (ImGui.Button($"Discard {chosen.Count} item(s)"))
-            {
-                Plugin.Discarder.Start(chosen);
-                results[target] = null;
-            }
-        }
-
-        ImGui.SameLine();
-        ImGui.TextColored(armed ? Red : Grey, armed ? "Discarding can't be undone." : "Hold Ctrl+Shift to enable.");
-    }
-
-    private static void DrawJobPicker(string label, string help, List<uint> jobIds)
-    {
-        var summary = jobIds.Count == 0
-            ? "Any"
-            : string.Join(" ", jobIds.Select(GameData.GetJob).OfType<JobInfo>().Select(j => j.Abbreviation));
-        if (ImGui.Button($"{label}: {summary}##{label}"))
-            ImGui.OpenPopup($"##popup{label}");
-        if (ImGui.IsItemHovered())
-            ImGui.SetTooltip(help);
-
-        using var popup = ImRaii.Popup($"##popup{label}");
-        if (!popup)
-            return;
-
-        if (ImGui.SmallButton("Clear"))
-        {
-            jobIds.Clear();
+            selected.Clear();
             Plugin.SaveConfig();
         }
-
-        var column = 0;
-        foreach (var job in GameData.Jobs)
-        {
-            var on = jobIds.Contains(job.Id);
-            if (ImGui.Checkbox($"{job.Abbreviation}##{job.Id}", ref on))
-            {
-                if (on) jobIds.Add(job.Id); else jobIds.Remove(job.Id);
-                Plugin.SaveConfig();
-            }
-
-            if (ImGui.IsItemHovered())
-                ImGui.SetTooltip(job.Name);
-            if (++column % 6 != 0)
-                ImGui.SameLine(column % 6 * 70);
-        }
     }
 
-    private static void DrawSlotPicker(List<GearSlot> slots)
+    private bool DrawScanButton(string label)
     {
-        var summary = slots.Count == 0 ? "All" : string.Join(", ", slots);
-        if (ImGui.Button($"Slots: {summary}##slots"))
-            ImGui.OpenPopup("##popupSlots");
-
-        using var popup = ImRaii.Popup("##popupSlots");
-        if (!popup)
-            return;
-
-        if (ImGui.SmallButton("All slots"))
+        using (ImRaii.Disabled(!Plugin.ClientState.IsLoggedIn))
         {
-            slots.Clear();
-            Plugin.SaveConfig();
+            if (!ImGui.Button(label)) return false;
         }
-
-        foreach (var slot in Enum.GetValues<GearSlot>())
-        {
-            var on = slots.Contains(slot);
-            if (ImGui.Checkbox(slot.ToString(), ref on))
-            {
-                if (on) slots.Add(slot); else slots.Remove(slot);
-                Plugin.SaveConfig();
-            }
-        }
+        scan = GearScanner.Scan(target, Plugin.Config);
+        message = string.Empty;
+        return true;
     }
 
-    private void DrawProtectedTab()
+    private void DrawCleanupView()
     {
-        using var tab = ImRaii.TabItem("Protected items");
-        if (!tab)
-            return;
+        ImGui.TextWrapped($"Lists {Where} items that are NOT in any of your gearsets and are below the item level you set.");
+        ImGui.TextWrapped("Nothing is removed automatically. Always review the list before discarding.");
 
-        var config = Plugin.Config;
-        ImGui.TextWrapped("These items are never discarded, from the Armory Chest or the inventory.");
-
+        var level = Settings.KeepItemLevelAtOrAbove;
         ImGui.SetNextItemWidth(120);
-        ImGui.InputInt("##newId", ref newProtectedId, 0, 0);
-        ImGui.SameLine();
-        if (ImGui.Button("Add item ID") && newProtectedId > 0)
+        if (ImGui.InputInt("Keep items at or above this item level", ref level, 0, 0))
         {
-            config.ProtectedItemIds.Add((uint)newProtectedId);
-            config.Normalize();
+            Settings.KeepItemLevelAtOrAbove = Math.Max(0, level);
             Plugin.SaveConfig();
-            newProtectedId = 0;
         }
 
-        if (newProtectedId > 0)
+        DrawScanButton($"Scan {Where}");
+        if (scan == null)
         {
             ImGui.SameLine();
-            ImGui.TextColored(Grey, GameData.ItemName((uint)newProtectedId));
+            ImGui.TextColored(Grey, "Click to scan.");
+            return;
         }
 
-        ImGui.Spacing();
-        uint? remove = null;
-        using (var table = ImRaii.Table("##protected", 3, ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV))
+        ImGui.SameLine();
+        ImGui.Text($"Scanned {scan.GearsetCount} gearsets, {scan.Items.Count} items.");
+        ImGui.Text($"Kept because they are in a gearset: {scan.Kept(GearScanner.KeptGearset)}");
+        ImGui.Text($"Kept because of item level: {scan.Kept(GearScanner.KeptItemLevel)}");
+        if (scan.Kept(GearScanner.KeptProtected) is var protectedCount and > 0)
+            ImGui.Text($"Kept because they are protected: {protectedCount}");
+
+        var list = scan.Discardable;
+        using (ImRaii.Disabled(list.Count == 0))
         {
-            if (table)
-            {
-                ImGui.TableSetupScrollFreeze(0, 1);
-                ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch);
-                ImGui.TableSetupColumn("ID", ImGuiTableColumnFlags.WidthFixed, 60);
-                ImGui.TableSetupColumn("", ImGuiTableColumnFlags.WidthFixed, 60);
-                ImGui.TableHeadersRow();
-
-                foreach (var itemId in config.ProtectedItemIds)
-                {
-                    using var rowId = ImRaii.PushId((int)itemId);
-                    ImGui.TableNextRow();
-                    ImGui.TableNextColumn();
-                    ImGui.Text(GameData.ItemName(itemId));
-                    ImGui.TableNextColumn();
-                    ImGui.Text(itemId.ToString());
-                    ImGui.TableNextColumn();
-                    if (ImGui.SmallButton("Remove"))
-                        remove = itemId;
-                }
-            }
+            if (ImGui.Button("Discard next item (game will ask to confirm)"))
+                message = Discarder.OpenConfirmation(list[0]) ?? string.Empty;
         }
+        ImGui.SameLine();
+        ImGui.TextColored(Grey, "Opens the game's confirmation for the first item below.");
+        if (message.Length > 0)
+            ImGui.TextColored(Red, message);
 
-        if (remove is { } toRemove)
-        {
-            config.ProtectedItemIds.Remove(toRemove);
-            Plugin.SaveConfig();
-        }
+        ImGui.Separator();
+        ImGui.Text($"Not in any gearset ({list.Count}):");
+        DrawTable(list, showReason: false);
     }
 
-    private static void DrawSettingsTab()
+    private void DrawBrowseView()
     {
-        using var tab = ImRaii.TabItem("Settings");
-        if (!tab)
+        ImGui.TextWrapped($"Every piece of gear in your {Where}, and why it is kept.");
+        DrawScanButton($"Scan {Where}");
+        if (scan == null)
             return;
 
+        ImGui.SameLine();
+        ImGui.Text($"Scanned {scan.GearsetCount} gearsets, {scan.Items.Count} items.");
+        if (message.Length > 0)
+            ImGui.TextColored(Red, message);
+        ImGui.Separator();
+        DrawTable(scan.Items, showReason: true);
+    }
+
+    private void DrawTable(List<Candidate> list, bool showReason)
+    {
+        var columns = showReason ? 9 : 8;
+        using var table = ImRaii.Table("##items", columns,
+            ImGuiTableFlags.RowBg | ImGuiTableFlags.ScrollY | ImGuiTableFlags.BordersInnerV | ImGuiTableFlags.BordersOuter | ImGuiTableFlags.Resizable);
+        if (!table)
+            return;
+
+        ImGui.TableSetupScrollFreeze(0, 1);
+        ImGui.TableSetupColumn("Item", ImGuiTableColumnFlags.WidthStretch, 3f);
+        ImGui.TableSetupColumn("Lvl", ImGuiTableColumnFlags.WidthFixed, 32);
+        ImGui.TableSetupColumn("iLvl", ImGuiTableColumnFlags.WidthFixed, 36);
+        ImGui.TableSetupColumn("Slot", ImGuiTableColumnFlags.WidthFixed, 64);
+        ImGui.TableSetupColumn("Jobs", ImGuiTableColumnFlags.WidthStretch, 3f);
+        ImGui.TableSetupColumn("Location", ImGuiTableColumnFlags.WidthStretch, 2f);
+        if (showReason)
+            ImGui.TableSetupColumn("Kept", ImGuiTableColumnFlags.WidthFixed, 80);
+        ImGui.TableSetupColumn("Protect", ImGuiTableColumnFlags.WidthFixed, 70);
+        ImGui.TableSetupColumn("Discard", ImGuiTableColumnFlags.WidthFixed, 56);
+        ImGui.TableHeadersRow();
+
         var config = Plugin.Config;
-
-        var skipGearsets = config.SkipGearsetItems;
-        if (ImGui.Checkbox("Never discard items used in a gearset", ref skipGearsets))
+        Candidate? toggleProtect = null;
+        for (var i = 0; i < list.Count; i++)
         {
-            config.SkipGearsetItems = skipGearsets;
-            Plugin.SaveConfig();
+            var c = list[i];
+            using var rowId = ImRaii.PushId(i);
+            ImGui.TableNextRow();
+
+            ImGui.TableNextColumn();
+            ImGui.Text(c.HighQuality ? $"{c.Name} (HQ)" : c.Name);
+            ImGui.TableNextColumn();
+            ImGui.Text(c.EquipLevel.ToString());
+            ImGui.TableNextColumn();
+            ImGui.Text(c.ItemLevel.ToString());
+            ImGui.TableNextColumn();
+            ImGui.Text(c.EquipSlot.ToString());
+            ImGui.TableNextColumn();
+            ImGui.Text(c.Jobs);
+            if (ImGui.IsItemHovered() && c.Jobs.Length > 0) ImGui.SetTooltip(c.Jobs);
+            ImGui.TableNextColumn();
+            ImGui.Text(c.Location);
+
+            if (showReason)
+            {
+                ImGui.TableNextColumn();
+                ImGui.TextColored(c.KeptBecause == null ? Red : Grey, c.KeptBecause ?? "-");
+            }
+
+            ImGui.TableNextColumn();
+            var isProtected = config.ProtectedItemIds.Contains(c.ItemId);
+            if (ImGui.SmallButton(isProtected ? "Unprotect" : "Protect"))
+                toggleProtect = c;
+            if (ImGui.IsItemHovered())
+                ImGui.SetTooltip(isProtected ? "Allow this item to be listed for discarding again." : "Never list this item for discarding.");
+
+            ImGui.TableNextColumn();
+            using (ImRaii.Disabled(c.KeptBecause != null))
+            {
+                if (ImGui.SmallButton("Discard"))
+                    message = Discarder.OpenConfirmation(c) ?? string.Empty;
+            }
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(c.KeptBecause == null ? "Opens the game's confirmation for this item." : $"Kept: {c.KeptBecause}.");
         }
 
-        var protectRelics = config.ProtectRelics;
-        if (ImGui.Checkbox("Never discard relic (purple) gear", ref protectRelics))
-        {
-            config.ProtectRelics = protectRelics;
-            Plugin.SaveConfig();
-        }
+        if (toggleProtect != null)
+            ToggleProtected(toggleProtect);
+    }
 
-        var delay = config.DiscardDelayMs;
-        ImGui.SetNextItemWidth(120);
-        if (ImGui.InputInt("Pause between discards (ms)", ref delay, 50, 200))
-        {
-            config.DiscardDelayMs = Math.Clamp(delay, 100, 5000);
-            Plugin.SaveConfig();
-        }
-
-        ImGui.Spacing();
-        ImGui.TextColored(Grey, "Soul crystals are always skipped. Discarding stops automatically in combat, duties and cutscenes.");
+    private void ToggleProtected(Candidate c)
+    {
+        var config = Plugin.Config;
+        if (!config.ProtectedItemIds.Remove(c.ItemId))
+            config.ProtectedItemIds.Add(c.ItemId);
+        config.Normalize();
+        Plugin.SaveConfig();
+        scan = GearScanner.Scan(target, config);
     }
 }

@@ -17,7 +17,39 @@ internal static class GameData
     /// <summary>All jobs and classes that do not have a job version (base classes like GLA are folded into PLD).</summary>
     public static IReadOnlyList<JobInfo> Jobs => jobs ??= LoadJobs();
 
-    public static JobInfo? GetJob(uint id) => Jobs.FirstOrDefault(j => j.Id == id);
+    public static JobInfo? GetJob(uint id) => AllClassJobs.FirstOrDefault(j => j.Id == id);
+
+    private static List<JobInfo>? allClassJobs;
+
+    /// <summary>Every class and job that can wear gear, base classes included, in the game's row order.</summary>
+    public static IReadOnlyList<JobInfo> AllClassJobs => allClassJobs ??= Plugin.DataManager.GetExcelSheet<ClassJob>()
+        .Where(r => r.RowId != 0 && !r.Abbreviation.IsEmpty)
+        .Select(r => new JobInfo(r.RowId, r.Abbreviation.ExtractText(), Capitalize(r.Name.ExtractText())))
+        .Where(j => GetCategoryProperty(j.Abbreviation) != null)
+        .OrderBy(j => j.Id)
+        .ToList();
+
+    /// <summary>The job filter's rows, by abbreviation.</summary>
+    public static readonly (string Label, string[] Abbreviations)[] JobGroups =
+    {
+        ("Tanks:", new[] { "PLD", "WAR", "DRK", "GNB" }),
+        ("Healers:", new[] { "WHM", "SCH", "AST", "SGE" }),
+        ("Melee:", new[] { "MNK", "DRG", "NIN", "SAM", "RPR", "VPR" }),
+        ("Ranged:", new[] { "BRD", "MCH", "DNC" }),
+        ("Casters:", new[] { "BLM", "SMN", "RDM", "PCT", "BLU" }),
+        ("Crafters:", new[] { "CRP", "BSM", "ARM", "GSM", "LTW", "WVR", "ALC", "CUL" }),
+        ("Gatherers:", new[] { "MIN", "BTN", "FSH" }),
+        ("Base classes:", new[] { "GLA", "PGL", "MRD", "LNC", "ARC", "ROG", "CNJ", "THM", "ACN" }),
+    };
+
+    public static JobInfo? JobByAbbreviation(string abbreviation) => AllClassJobs.FirstOrDefault(j => j.Abbreviation == abbreviation);
+
+    /// <summary>The classes and jobs that can wear gear of this category, e.g. "GLA MRD PLD WAR DRK GNB".</summary>
+    public static string JobsFor(ClassJobCategory category)
+        => string.Join(" ", AllClassJobs.Where(j => ReadFlag(category, j.Abbreviation)).Select(j => j.Abbreviation));
+
+    /// <summary>True if this exact class or job is flagged in the category.</summary>
+    public static bool Flagged(ClassJobCategory category, JobInfo job) => ReadFlag(category, job.Abbreviation);
 
     private static List<JobInfo> LoadJobs()
     {

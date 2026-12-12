@@ -22,7 +22,6 @@ public sealed class Plugin : IDalamudPlugin
     [PluginService] internal static IPluginLog Log { get; private set; } = null!;
 
     internal static Configuration Config { get; private set; } = null!;
-    internal static Discarder Discarder { get; private set; } = null!;
 
     private readonly WindowSystem windowSystem = new("ArmoryCleaner");
     private readonly MainWindow mainWindow;
@@ -36,7 +35,6 @@ public sealed class Plugin : IDalamudPlugin
             Log.Info("Migrated settings and removed duplicate protected items.");
         }
 
-        Discarder = new Discarder();
         mainWindow = new MainWindow();
         windowSystem.AddWindow(mainWindow);
 
@@ -58,7 +56,6 @@ public sealed class Plugin : IDalamudPlugin
         CommandManager.RemoveHandler(Command);
         CommandManager.RemoveHandler(ShortCommand);
 
-        Discarder.Dispose();
         windowSystem.RemoveAllWindows();
     }
 
