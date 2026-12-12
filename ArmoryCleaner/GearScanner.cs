@@ -47,7 +47,14 @@ internal static unsafe class GearScanner
     public const string KeptGearset = "In a gearset";
     public const string KeptItemLevel = "Item level";
     public const string KeptProtected = "Protected";
-    public const string KeptJobFilter = "Job filter";
+    public const string KeptExcludedJob = "Excluded job";
+
+    private static bool KeptByLevel(uint itemLevel, CleanerSettings settings) => settings.LevelMode switch
+    {
+        LevelMode.Below => itemLevel >= settings.KeepItemLevelAtOrAbove,
+        LevelMode.Above => itemLevel <= settings.KeepItemLevelAtOrAbove,
+        _ => false,
+    };
 
     public static readonly InventoryType[] ArmoryContainers =
     {
@@ -75,6 +82,8 @@ internal static unsafe class GearScanner
         var containers = target == CleanTarget.Armory ? ArmoryContainers : InventoryContainers;
         var protectedIds = config.ProtectedItemIds.Concat(settings.ProtectedItemIds).ToHashSet();
         var onlyJobs = settings.SelectedJobs.Select(GameData.GetJob).OfType<JobInfo>().ToList();
+        var excludedJobs = settings.ExcludedJobs.Select(GameData.GetJob).OfType<JobInfo>().ToList();
+        var onlySlots = settings.SelectedSlots.ToHashSet();
         var sheet = Plugin.DataManager.GetExcelSheet<Item>();
 
         foreach (var type in containers)
@@ -110,14 +119,18 @@ internal static unsafe class GearScanner
                     InGearset = gearsetIds.Contains(itemId),
                 };
 
-                if (onlyJobs.Count > 0 && (category is not { } cat || !onlyJobs.Any(j => GameData.Flagged(cat, j) || GameData.CanUse(cat, j))))
+                if (onlySlots.Count > 0 && !onlySlots.Contains(equipSlot))
                     continue; // filtered out of the view entirely
+                if (onlyJobs.Count > 0 && (category is not { } cat || !onlyJobs.Any(j => GameData.CanUse(cat, j))))
+                    continue;
 
                 if (candidate.InGearset)
                     candidate.KeptBecause = KeptGearset;
                 else if (protectedIds.Contains(itemId) || (config.ProtectRelics && row.Rarity == 4))
                     candidate.KeptBecause = KeptProtected;
-                else if (candidate.ItemLevel >= settings.KeepItemLevelAtOrAbove)
+                else if (category is { } usable && excludedJobs.Any(j => GameData.CanUse(usable, j)))
+                    candidate.KeptBecause = KeptExcludedJob;
+                else if (KeptByLevel(candidate.ItemLevel, settings))
                     candidate.KeptBecause = KeptItemLevel;
 
                 items.Add(candidate);

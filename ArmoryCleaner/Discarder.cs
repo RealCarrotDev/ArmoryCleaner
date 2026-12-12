@@ -1,4 +1,3 @@
-using Dalamud.Game.ClientState.Conditions;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 
@@ -10,25 +9,14 @@ namespace ArmoryCleaner;
 /// </summary>
 internal static unsafe class Discarder
 {
-    public static bool IsBlocked(out string reason)
-    {
-        reason = string.Empty;
-        if (!Plugin.ClientState.IsLoggedIn) reason = "Not logged in.";
-        else if (Plugin.Condition[ConditionFlag.InCombat]) reason = "You are in combat.";
-        else if (Plugin.Condition[ConditionFlag.BoundByDuty] || Plugin.Condition[ConditionFlag.BoundByDuty56] || Plugin.Condition[ConditionFlag.BoundByDuty95])
-            reason = "You are in a duty.";
-        else if (Plugin.Condition[ConditionFlag.BetweenAreas] || Plugin.Condition[ConditionFlag.BetweenAreas51])
-            reason = "Zoning.";
-        else if (Plugin.Condition[ConditionFlag.OccupiedInQuestEvent] || Plugin.Condition[ConditionFlag.OccupiedInCutSceneEvent] || Plugin.Condition[ConditionFlag.WatchingCutscene])
-            reason = "You are in a cutscene or event.";
-        return reason.Length > 0;
-    }
-
-    /// <summary>Asks the game to discard the item; it shows its own Yes/No prompt. Returns an error message, or null.</summary>
+    /// <summary>
+    /// Asks the game to discard the item; it shows its own Yes/No prompt. Returns an error message, or null.
+    /// No combat or duty checks here: the game decides whether a discard is allowed, as it does from the inventory.
+    /// </summary>
     public static string? OpenConfirmation(Candidate candidate)
     {
-        if (IsBlocked(out var reason))
-            return reason;
+        if (!Plugin.ClientState.IsLoggedIn)
+            return "Not logged in.";
 
         var manager = InventoryManager.Instance();
         var context = AgentInventoryContext.Instance();

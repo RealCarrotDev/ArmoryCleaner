@@ -66,7 +66,8 @@ public sealed class MainWindow : Window
     private void DrawJobFilter()
     {
         var selected = Settings.SelectedJobs;
-        ImGui.Text("Only show gear for these jobs (none ticked = all jobs):");
+        var excluded = Settings.ExcludedJobs;
+        ImGui.Text("Click a job to cycle: tick = only show its gear, X = never discard its gear, empty = no filter.");
         foreach (var (label, abbreviations) in GameData.JobGroups)
         {
             ImGui.Text(label);
@@ -75,13 +76,22 @@ public sealed class MainWindow : Window
             {
                 if (GameData.JobByAbbreviation(abbreviation) is not { } job) continue;
                 ImGui.SameLine(x);
-                var on = selected.Contains(job.Id);
-                if (ImGui.Checkbox($"{job.Abbreviation}##job{job.Id}", ref on))
+                var state = excluded.Contains(job.Id) ? BoxState.Excluded : selected.Contains(job.Id) ? BoxState.Included : BoxState.Off;
+                if (TriStateBox($"{job.Abbreviation}##job{job.Id}", ref state))
                 {
-                    if (on) selected.Add(job.Id); else selected.Remove(job.Id);
-                    Plugin.SaveConfig();
+                    selected.Remove(job.Id);
+                    excluded.Remove(job.Id);
+                    if (state == BoxState.Included) selected.Add(job.Id);
+                    if (state == BoxState.Excluded) excluded.Add(job.Id);
+                    FiltersChanged();
                 }
-                if (ImGui.IsItemHovered()) ImGui.SetTooltip(job.Name);
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip(state switch
+                    {
+                        BoxState.Included => $"{job.Name}: only gear it can wear is shown.",
+                        BoxState.Excluded => $"{job.Name}: gear it can wear is never discarded.",
+                        _ => job.Name,
+                    });
                 x += 64f;
             }
         }
@@ -89,8 +99,78 @@ public sealed class MainWindow : Window
         if (ImGui.Button("Clear job filter"))
         {
             selected.Clear();
-            Plugin.SaveConfig();
+            excluded.Clear();
+            FiltersChanged();
         }
+
+        DrawSlotFilter();
+    }
+
+    private void DrawSlotFilter()
+    {
+        var slots = Settings.SelectedSlots;
+        ImGui.Text("Only scan these slots (none ticked = all slots):");
+        var column = 0;
+        foreach (var slot in Enum.GetValues<GearSlot>())
+        {
+            if (column % 6 != 0) ImGui.SameLine(110f * (column % 6) + 8f);
+            var on = slots.Contains(slot);
+            if (ImGui.Checkbox($"{SlotName(slot)}##slot{slot}", ref on))
+            {
+                if (on) slots.Add(slot); else slots.Remove(slot);
+                FiltersChanged();
+            }
+            column++;
+        }
+
+        if (ImGui.Button("Clear slot filter"))
+        {
+            slots.Clear();
+            FiltersChanged();
+        }
+    }
+
+    private static string SlotName(GearSlot slot) => slot switch
+    {
+        GearSlot.MainHand => "Main hand",
+        GearSlot.OffHand => "Off hand",
+        _ => slot.ToString(),
+    };
+
+    private void FiltersChanged()
+    {
+        Settings.Normalize();
+        Plugin.SaveConfig();
+        if (scan != null && Plugin.ClientState.IsLoggedIn)
+            scan = GearScanner.Scan(target, Plugin.Config);
+    }
+
+    private enum BoxState
+    {
+        Off,
+        Included,
+        Excluded,
+    }
+
+    // A checkbox that cycles off -> tick -> X -> off.
+    private static bool TriStateBox(string label, ref BoxState state)
+    {
+        var ticked = state == BoxState.Included;
+        var clicked = ImGui.Checkbox(label, ref ticked);
+        if (state == BoxState.Excluded)
+        {
+            var min = ImGui.GetItemRectMin();
+            var size = ImGui.GetFrameHeight();
+            var pad = size * 0.25f;
+            var drawList = ImGui.GetWindowDrawList();
+            var colour = ImGui.GetColorU32(Red);
+            drawList.AddLine(min + new Vector2(pad, pad), min + new Vector2(size - pad, size - pad), colour, 2.5f);
+            drawList.AddLine(min + new Vector2(size - pad, pad), min + new Vector2(pad, size - pad), colour, 2.5f);
+        }
+
+        if (clicked)
+            state = (BoxState)(((int)state + 1) % 3);
+        return clicked;
     }
 
     private bool DrawScanButton(string label)
@@ -106,16 +186,10 @@ public sealed class MainWindow : Window
 
     private void DrawCleanupView()
     {
-        ImGui.TextWrapped($"Lists {Where} items that are NOT in any of your gearsets and are below the item level you set.");
+        ImGui.TextWrapped($"Lists {Where} items that are NOT in any of your gearsets and match the item level rule below.");
         ImGui.TextWrapped("Nothing is removed automatically. Always review the list before discarding.");
 
-        var level = Settings.KeepItemLevelAtOrAbove;
-        ImGui.SetNextItemWidth(120);
-        if (ImGui.InputInt("Keep items at or above this item level", ref level, 0, 0))
-        {
-            Settings.KeepItemLevelAtOrAbove = Math.Max(0, level);
-            Plugin.SaveConfig();
-        }
+        DrawLevelRule();
 
         DrawScanButton($"Scan {Where}");
         if (scan == null)
@@ -131,6 +205,8 @@ public sealed class MainWindow : Window
         ImGui.Text($"Kept because of item level: {scan.Kept(GearScanner.KeptItemLevel)}");
         if (scan.Kept(GearScanner.KeptProtected) is var protectedCount and > 0)
             ImGui.Text($"Kept because they are protected: {protectedCount}");
+        if (scan.Kept(GearScanner.KeptExcludedJob) is var excludedCount and > 0)
+            ImGui.Text($"Kept because an X'd job can wear them: {excludedCount}");
 
         var list = scan.Discardable;
         using (ImRaii.Disabled(list.Count == 0))
@@ -146,6 +222,41 @@ public sealed class MainWindow : Window
         ImGui.Separator();
         ImGui.Text($"Not in any gearset ({list.Count}):");
         DrawTable(list, showReason: false);
+    }
+
+    private static readonly string[] LevelModeNames = { "below", "above", "at any" };
+
+    private void DrawLevelRule()
+    {
+        ImGui.AlignTextToFramePadding();
+        ImGui.Text("List items");
+        ImGui.SameLine();
+        var mode = (int)Settings.LevelMode;
+        ImGui.SetNextItemWidth(90);
+        if (ImGui.Combo("##levelMode", ref mode, LevelModeNames, LevelModeNames.Length))
+        {
+            Settings.LevelMode = (LevelMode)mode;
+            FiltersChanged();
+        }
+
+        ImGui.SameLine();
+        ImGui.Text("item level");
+        if (Settings.LevelMode == LevelMode.Any)
+            return;
+
+        ImGui.SameLine();
+        var level = Settings.KeepItemLevelAtOrAbove;
+        ImGui.SetNextItemWidth(90);
+        if (ImGui.InputInt("##level", ref level, 0, 0))
+        {
+            Settings.KeepItemLevelAtOrAbove = Math.Max(0, level);
+            FiltersChanged();
+        }
+
+        ImGui.SameLine();
+        ImGui.TextColored(Grey, Settings.LevelMode == LevelMode.Below
+            ? $"(keeps {Settings.KeepItemLevelAtOrAbove} and higher)"
+            : $"(keeps {Settings.KeepItemLevelAtOrAbove} and lower)");
     }
 
     private void DrawBrowseView()

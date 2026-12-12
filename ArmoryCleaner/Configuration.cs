@@ -130,14 +130,17 @@ public class Configuration : IPluginConfiguration
 [Serializable]
 public class CleanerSettings
 {
-    /// <summary>Gear at or above this item level is kept.</summary>
+    /// <summary>The item level threshold; LevelMode says which side of it is listed.</summary>
     public int KeepItemLevelAtOrAbove { get; set; }
+
+    /// <summary>Which items the item level threshold lists for discarding.</summary>
+    public LevelMode LevelMode { get; set; } = LevelMode.Below;
 
     /// <summary>If not empty, only gear usable by at least one of these jobs (ClassJob IDs) is considered.</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public List<uint> SelectedJobs { get; set; } = new();
 
-    /// <summary>Gear usable by any of these jobs (ClassJob IDs) is never discarded.</summary>
+    /// <summary>Gear usable by any of these jobs (ClassJob IDs) is never discarded (the ✗ in the job filter).</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public List<uint> ExcludedJobs { get; set; } = new();
 
@@ -153,9 +156,22 @@ public class CleanerSettings
     {
         SelectedJobs = (SelectedJobs ?? new()).Distinct().ToList();
         ExcludedJobs = (ExcludedJobs ?? new()).Distinct().ToList();
+        SelectedJobs.RemoveAll(ExcludedJobs.Contains);
         SelectedSlots = (SelectedSlots ?? new()).Distinct().ToList();
         ProtectedItemIds = (ProtectedItemIds ?? new()).Where(id => id != 0).Distinct().ToList();
     }
+}
+
+public enum LevelMode
+{
+    /// <summary>List items below the threshold; keep the rest.</summary>
+    Below,
+
+    /// <summary>List items above the threshold; keep the rest.</summary>
+    Above,
+
+    /// <summary>Ignore item level.</summary>
+    Any,
 }
 
 public enum GearSlot
