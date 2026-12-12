@@ -136,6 +136,12 @@ public class CleanerSettings
     /// <summary>Which items the item level threshold lists for discarding.</summary>
     public LevelMode LevelMode { get; set; } = LevelMode.Below;
 
+    /// <summary>The equip (character) level threshold; EquipLevelMode says which side of it is listed.</summary>
+    public int EquipLevel { get; set; } = 70;
+
+    /// <summary>Which items the equip level threshold lists for discarding. Any = ignore equip level.</summary>
+    public LevelMode EquipLevelMode { get; set; } = LevelMode.Any;
+
     /// <summary>If not empty, only gear usable by at least one of these jobs (ClassJob IDs) is considered.</summary>
     [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
     public List<uint> SelectedJobs { get; set; } = new();

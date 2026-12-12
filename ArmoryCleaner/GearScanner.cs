@@ -49,10 +49,13 @@ internal static unsafe class GearScanner
     public const string KeptProtected = "Protected";
     public const string KeptExcludedJob = "Excluded job";
 
-    private static bool KeptByLevel(uint itemLevel, CleanerSettings settings) => settings.LevelMode switch
+    public const string KeptEquipLevel = "Equip level";
+
+    // True when the level is on the kept side of the threshold.
+    private static bool KeptByLevel(uint level, LevelMode mode, int threshold) => mode switch
     {
-        LevelMode.Below => itemLevel >= settings.KeepItemLevelAtOrAbove,
-        LevelMode.Above => itemLevel <= settings.KeepItemLevelAtOrAbove,
+        LevelMode.Below => level >= threshold,
+        LevelMode.Above => level <= threshold,
         _ => false,
     };
 
@@ -130,7 +133,9 @@ internal static unsafe class GearScanner
                     candidate.KeptBecause = KeptProtected;
                 else if (category is { } usable && excludedJobs.Any(j => GameData.CanUse(usable, j)))
                     candidate.KeptBecause = KeptExcludedJob;
-                else if (KeptByLevel(candidate.ItemLevel, settings))
+                else if (KeptByLevel(candidate.EquipLevel, settings.EquipLevelMode, settings.EquipLevel))
+                    candidate.KeptBecause = KeptEquipLevel;
+                else if (KeptByLevel(candidate.ItemLevel, settings.LevelMode, settings.KeepItemLevelAtOrAbove))
                     candidate.KeptBecause = KeptItemLevel;
 
                 items.Add(candidate);

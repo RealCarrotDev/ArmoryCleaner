@@ -186,7 +186,7 @@ public sealed class MainWindow : Window
 
     private void DrawCleanupView()
     {
-        ImGui.TextWrapped($"Lists {Where} items that are NOT in any of your gearsets and match the item level rule below.");
+        ImGui.TextWrapped($"Lists {Where} items that are NOT in any of your gearsets and match the level rules below.");
         ImGui.TextWrapped("Nothing is removed automatically. Always review the list before discarding.");
 
         DrawLevelRule();
@@ -203,6 +203,8 @@ public sealed class MainWindow : Window
         ImGui.Text($"Scanned {scan.GearsetCount} gearsets, {scan.Items.Count} items.");
         ImGui.Text($"Kept because they are in a gearset: {scan.Kept(GearScanner.KeptGearset)}");
         ImGui.Text($"Kept because of item level: {scan.Kept(GearScanner.KeptItemLevel)}");
+        if (Settings.EquipLevelMode != LevelMode.Any)
+            ImGui.Text($"Kept because of equip level: {scan.Kept(GearScanner.KeptEquipLevel)}");
         if (scan.Kept(GearScanner.KeptProtected) is var protectedCount and > 0)
             ImGui.Text($"Kept because they are protected: {protectedCount}");
         if (scan.Kept(GearScanner.KeptExcludedJob) is var excludedCount and > 0)
@@ -228,35 +230,62 @@ public sealed class MainWindow : Window
 
     private void DrawLevelRule()
     {
+        var mode = Settings.EquipLevelMode;
+        var level = Settings.EquipLevel;
+        if (DrawLevelLine("equip level", "equip", ref mode, ref level))
+        {
+            Settings.EquipLevelMode = mode;
+            Settings.EquipLevel = level;
+            FiltersChanged();
+        }
+
+        mode = Settings.LevelMode;
+        level = Settings.KeepItemLevelAtOrAbove;
+        if (DrawLevelLine("item level", "item", ref mode, ref level))
+        {
+            Settings.LevelMode = mode;
+            Settings.KeepItemLevelAtOrAbove = level;
+            FiltersChanged();
+        }
+
+        if (Settings.EquipLevelMode != LevelMode.Any && Settings.LevelMode != LevelMode.Any)
+            ImGui.TextColored(Grey, "Items must match both lines to be listed.");
+    }
+
+    // "List items [below/above/at any] <what> [number]". Returns true if anything changed.
+    private static bool DrawLevelLine(string what, string id, ref LevelMode mode, ref int level)
+    {
+        var changed = false;
         ImGui.AlignTextToFramePadding();
         ImGui.Text("List items");
         ImGui.SameLine();
-        var mode = (int)Settings.LevelMode;
+        var modeIndex = (int)mode;
         ImGui.SetNextItemWidth(90);
-        if (ImGui.Combo("##levelMode", ref mode, LevelModeNames, LevelModeNames.Length))
+        if (ImGui.Combo($"##{id}Mode", ref modeIndex, LevelModeNames, LevelModeNames.Length))
         {
-            Settings.LevelMode = (LevelMode)mode;
-            FiltersChanged();
+            mode = (LevelMode)modeIndex;
+            changed = true;
         }
 
         ImGui.SameLine();
-        ImGui.Text("item level");
-        if (Settings.LevelMode == LevelMode.Any)
-            return;
+        ImGui.Text(what);
+        if (mode == LevelMode.Any)
+            return changed;
 
         ImGui.SameLine();
-        var level = Settings.KeepItemLevelAtOrAbove;
+        var value = level;
         ImGui.SetNextItemWidth(90);
-        if (ImGui.InputInt("##level", ref level, 0, 0))
+        if (ImGui.InputInt($"##{id}Level", ref value, 0, 0))
         {
-            Settings.KeepItemLevelAtOrAbove = Math.Max(0, level);
-            FiltersChanged();
+            level = Math.Max(0, value);
+            changed = true;
         }
 
         ImGui.SameLine();
-        ImGui.TextColored(Grey, Settings.LevelMode == LevelMode.Below
-            ? $"(keeps {Settings.KeepItemLevelAtOrAbove} and higher)"
-            : $"(keeps {Settings.KeepItemLevelAtOrAbove} and lower)");
+        ImGui.TextColored(Grey, mode == LevelMode.Below
+            ? $"(lists under {level}, keeps {level} and higher)"
+            : $"(lists over {level}, keeps {level} and lower)");
+        return changed;
     }
 
     private void DrawBrowseView()
